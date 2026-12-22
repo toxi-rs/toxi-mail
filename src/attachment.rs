@@ -1,6 +1,32 @@
+//! Attached and inline parts.
+//!
+//! **Set [`content_type`](Attachment::content_type) on anything you build
+//! by hand.** Without it the part goes out as `text/plain; charset=utf-8`
+//! whatever the bytes are, so a PDF attached without one arrives as a text
+//! file. [`Attachment::from_file`] guesses it from the extension.
+
 use std::path::PathBuf;
 
-/// Email attachment
+/// One attached or inline part.
+///
+/// ```rust
+/// use toxi_mail::Attachment;
+///
+/// # fn main() {
+/// let invoice = Attachment::new("invoice.pdf")
+///     .content(b"%PDF-1.4 ...".to_vec())
+///     .content_type("application/pdf");
+/// assert!(!invoice.is_inline());
+///
+/// // cid:logo in the HTML body renders this one in place.
+/// let logo = Attachment::new("logo.png")
+///     .content(b"\x89PNG...".to_vec())
+///     .content_type("image/png")
+///     .inline_with_cid("logo");
+/// assert!(logo.is_inline());
+/// assert_eq!(logo.content_id(), Some("logo"));
+/// # }
+/// ```
 #[derive(Debug, Clone)]
 pub struct Attachment {
     pub(crate) filename: String,
@@ -22,7 +48,24 @@ impl Attachment {
         }
     }
 
-    /// Create attachment from file
+    /// Read a file, taking its name and guessing its content type.
+    ///
+    /// ```rust,no_run
+    /// # use toxi_mail::Attachment;
+    /// # fn main() -> std::io::Result<()> {
+    /// let logo = Attachment::from_file("assets/logo.png")?;
+    /// assert_eq!(logo.filename(), "logo.png");
+    /// assert_eq!(logo.content_type_ref(), Some("image/png"));
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// The read is **synchronous**, so calling this inside an async task
+    /// blocks that worker thread for its duration: wrap it in
+    /// `spawn_blocking` for anything large or on a slow disk.
+    ///
+    /// Returns `std::io::Result`, not [`crate::Result`], since it fails
+    /// before any mail exists.
     pub fn from_file(path: impl Into<PathBuf>) -> std::io::Result<Self> {
         let path = path.into();
         let filename = path
@@ -55,7 +98,10 @@ impl Attachment {
         self
     }
 
-    /// Mark as inline attachment
+    /// Mark it inline, using the filename as the content id.
+    ///
+    /// [`inline_with_cid`](Self::inline_with_cid) is usually what you
+    /// want, since it lets the HTML refer to a short stable name.
     pub fn inline(mut self) -> Self {
         self.inline = true;
         self

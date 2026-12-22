@@ -1,7 +1,46 @@
+//! The [`Message`] builder.
+//!
+//! Nothing here touches the network. A message is checked and assembled
+//! by the transport, so [`SmtpTransport::try_build`](crate::SmtpTransport::try_build)
+//! will tell you whether one is well formed without sending it.
+
 use crate::{Attachment, Result, MailError};
 use lettre::Address;
 
-/// Email message builder (Nodemailer-style)
+/// One email, built up a field at a time.
+///
+/// ```rust
+/// use toxi_mail::{Message, SmtpTransport};
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let message = Message::new()
+///     .from("noreply@example.com")
+///     .reply_to("support@example.com")
+///     .to("alice@example.com")
+///     .to("bob@example.com")
+///     .cc("archive@example.com")
+///     .subject("Release notes")
+///     .text("Out now.")
+///     .html("<p>Out now.</p>");
+///
+/// // Neither constructor connects, so this is free and reaches nothing.
+/// let transport = SmtpTransport::new("localhost", 1025)?;
+/// assert!(transport.try_build(message).is_ok());
+/// # Ok(())
+/// # }
+/// ```
+///
+/// `to`, `cc`, `bcc` and `attach` append; everything else replaces.
+///
+/// Four things are required: `from`, at least one `to`, `subject`, and at
+/// least one of `text` or `html`. Anything missing is
+/// [`MailError::MissingField`] naming it.
+///
+/// **Addresses must be a bare `user@host`.** A display name is refused on
+/// every field, with [`MailError::InvalidAddress`] saying which.
+///
+/// `Clone`, which matters because [`Mailer::send`](crate::Mailer::send)
+/// takes the message by value and does not hand it back on an error.
 #[derive(Debug, Clone)]
 pub struct Message {
     pub(crate) from: Option<String>,
@@ -67,19 +106,31 @@ impl Message {
         self
     }
 
-    /// Set plain text body
+    /// The plain text body.
+    ///
+    /// Set this alongside [`html`](Self::html) on anything you send to
+    /// real people: a message with only an HTML body reads as empty in a
+    /// text-only client and scores worse with spam filters.
     pub fn text(mut self, text: impl Into<String>) -> Self {
         self.text = Some(text.into());
         self
     }
 
-    /// Set HTML body
+    /// The HTML body.
+    ///
+    /// With [`text`](Self::text) set too, the message goes out
+    /// `multipart/alternative` with the plain part first. With only one
+    /// of the two it is still a `multipart/alternative`, wrapping a
+    /// single part.
     pub fn html(mut self, html: impl Into<String>) -> Self {
         self.html = Some(html.into());
         self
     }
 
-    /// Add attachment
+    /// Attach a file. Appends, so call it once per attachment.
+    ///
+    /// Any attachment wraps the whole body in `multipart/mixed`. Every
+    /// one is held in memory, so the cost of a send is their sum.
     pub fn attach(mut self, attachment: Attachment) -> Self {
         self.attachments.push(attachment);
         self

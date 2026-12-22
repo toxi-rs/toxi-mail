@@ -1,3 +1,14 @@
+//! The [`Transport`] trait, and the SMTP implementation of it.
+//!
+//! [`Transport`] is what [`Mailer`](crate::Mailer) is generic over, so a
+//! transport of your own, an API-based provider, a file drop, or a test
+//! double, works as well as [`SmtpTransport`]. It is not re-exported at
+//! the crate root: `use toxi_mail::transport::Transport`.
+//!
+//! [`SmtpTransport`] is also where a [`Message`] is validated and
+//! assembled into MIME, which [`SmtpTransport::try_build`] exposes
+//! without sending anything.
+
 use crate::{Message, Result, MailError};
 use async_trait::async_trait;
 use lettre::{
@@ -6,16 +17,104 @@ use lettre::{
 };
 use lettre::transport::smtp::authentication::Credentials;
 
-/// Transport trait for sending emails
+/// How a [`Mailer`](crate::Mailer) actually delivers.
+///
+/// # Writing your own
+///
+/// One thing to work around first: [`Message`]'s fields are crate-private
+/// and it has no accessors, so a transport cannot read the recipient or
+/// the body off the message it is handed. What it can do is render it
+/// with [`SmtpTransport::try_build`], which validates and assembles and
+/// reaches no network. A throwaway `SmtpTransport` built against
+/// `localhost` is a perfectly good renderer and never connects.
+///
+/// A capturing transport, which is the one most projects want first:
+///
+/// ```rust
+/// use async_trait::async_trait;
+/// use std::sync::{Arc, Mutex};
+/// use toxi_mail::transport::Transport;
+/// use toxi_mail::{Mailer, Message, Result, SmtpTransport};
+///
+/// pub struct CapturingTransport {
+///     /// Only ever used to turn a Message into bytes. It never connects.
+///     renderer: SmtpTransport,
+///     sent: Arc<Mutex<Vec<String>>>,
+/// }
+///
+/// #[async_trait]
+/// impl Transport for CapturingTransport {
+///     async fn send(&self, message: Message) -> Result<()> {
+///         // Build first, so a message this accepts is one the real
+///         // transport would also have accepted.
+///         let email = self.renderer.try_build(message)?;
+///         let raw = String::from_utf8_lossy(&email.formatted()).into_owned();
+///         self.sent.lock().expect("not poisoned").push(raw);
+///         Ok(())
+///     }
+///
+///     async fn verify(&self) -> Result<()> {
+///         Ok(())
+///     }
+/// }
+///
+/// # #[tokio::main]
+/// # async fn main() -> Result<()> {
+/// // Keep a handle on the log before the transport moves into the
+/// // Mailer: Mailer takes its transport by value and does not lend it back.
+/// let sent = Arc::new(Mutex::new(Vec::new()));
+/// let mailer = Mailer::new(CapturingTransport {
+///     renderer: SmtpTransport::new("localhost", 25)?,
+///     sent: sent.clone(),
+/// });
+///
+/// mailer
+///     .send(
+///         Message::new()
+///             .from("noreply@example.com")
+///             .to("alice@example.com")
+///             .subject("Welcome")
+///             .text("Hello, Alice."),
+///     )
+///     .await?;
+///
+/// let captured = sent.lock().expect("not poisoned");
+/// assert!(captured[0].contains("To: alice@example.com"));
+/// # Ok(())
+/// # }
+/// ```
+///
+/// Three things to match:
+///
+/// - **Build before anything else.** A transport that accepts a message
+///   `SmtpTransport` would have refused makes a test pass that production
+///   will not.
+/// - **`verify` checks reachability without sending.** `Ok(())` for a
+///   transport with nothing to check is fine; sending a probe is not.
+/// - **Report a permanent failure differently from a temporary one**, so
+///   a caller can tell whether retrying is worth anything.
 #[async_trait]
 pub trait Transport: Send + Sync {
-    /// Send an email message
+    /// Validate, assemble and deliver one message.
+    ///
+    /// Takes the message by value, so an error does not hand it back.
     async fn send(&self, message: Message) -> Result<()>;
-    /// Verify the transport connection is working
+
+    /// Check the transport works, without sending a message.
     async fn verify(&self) -> Result<()>;
 }
 
-/// SMTP transport configuration
+/// Host, port, credentials and whether to use TLS.
+///
+/// ```rust
+/// use toxi_mail::SmtpConfig;
+///
+/// # fn main() {
+/// // TLS is on unless you turn it off.
+/// let config = SmtpConfig::new("smtp.example.com", 587).credentials("user", "pass");
+/// assert!(config.use_tls);
+/// # }
+/// ```
 #[derive(Debug, Clone)]
 pub struct SmtpConfig {
     /// SMTP server hostname
@@ -49,14 +148,44 @@ impl SmtpConfig  {
         self
     }
 
-    /// Enable or disable TLS
+    /// Whether to issue `STARTTLS`. On by default.
+    ///
+    /// `true` connects in the clear on the port given and upgrades before
+    /// authenticating.
+    ///
+    /// **`false` is plaintext, with no upgrade and no certificate
+    /// check**, so credentials cross the wire as they are. It is for a
+    /// local `mailhog` or `maildev` on port 1025. Do not point it at
+    /// anything else.
     pub fn use_tls(mut self, use_tls: bool) -> Self {
         self.use_tls = use_tls;
         self
     }
 }
 
-/// SMTP transport
+/// An SMTP connection, and the MIME assembly behind it.
+///
+/// ```rust
+/// use toxi_mail::{SmtpConfig, SmtpTransport};
+///
+/// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+/// let transport = SmtpTransport::from_config(
+///     SmtpConfig::new("smtp.example.com", 587).credentials("user", "pass"),
+/// )?;
+/// assert_eq!(transport.config().port, 587);
+/// # Ok(())
+/// # }
+/// ```
+///
+/// Neither constructor connects. The connection is made on the first
+/// [`send`](Transport::send) or [`verify`](Transport::verify), and lettre
+/// pools underneath, so build one at startup and keep it rather than
+/// constructing one per message.
+///
+/// This is lettre on rustls, so building the crate needs no OpenSSL and
+/// no C toolchain, and certificates come from the operating system store
+/// through `rustls-native-certs`. A server offering only ciphers rustls
+/// declines fails the handshake rather than falling back.
 pub struct SmtpTransport {
     config: SmtpConfig,
     transport: AsyncSmtpTransport<Tokio1Executor>,
@@ -178,7 +307,36 @@ impl SmtpTransport {
         Ok(email)
     }
 
-    /// Build a lettre message without sending it (useful for preflight tests).
+    /// Validate and assemble a message, without sending it.
+    ///
+    /// Everything [`send`](Transport::send) does before it opens a
+    /// socket, so it reaches no network and a transport built against
+    /// `localhost` is enough:
+    ///
+    /// ```rust
+    /// use toxi_mail::{MailError, Message, SmtpTransport};
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let transport = SmtpTransport::new("localhost", 1025)?;
+    ///
+    /// let incomplete = Message::new().from("a@example.com").to("b@example.com");
+    /// let err = transport.try_build(incomplete).unwrap_err();
+    /// assert!(matches!(err, MailError::MissingField(f) if f == "subject"));
+    ///
+    /// let complete = Message::new()
+    ///     .from("a@example.com")
+    ///     .to("b@example.com")
+    ///     .subject("Hello")
+    ///     .text("body");
+    /// let email = transport.try_build(complete)?;
+    /// let raw = String::from_utf8_lossy(&email.formatted()).into_owned();
+    /// assert!(raw.contains("Subject: Hello"));
+    /// # Ok(())
+    /// # }
+    /// ```
+    ///
+    /// This is also how a [`Transport`] of your own reads a [`Message`],
+    /// whose fields are crate-private.
     pub fn try_build(&self, message: Message) -> Result<lettre::Message> {
         self.build_email(message)
     }
