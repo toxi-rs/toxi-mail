@@ -1,9 +1,10 @@
 //! Attached and inline parts.
 //!
-//! **Set [`content_type`](Attachment::content_type) on anything you build
-//! by hand.** Without it the part goes out as `text/plain; charset=utf-8`
-//! whatever the bytes are, so a PDF attached without one arrives as a text
-//! file. [`Attachment::from_file`] guesses it from the extension.
+//! Without an explicit [`content_type`](Attachment::content_type) the part
+//! is typed from the filename, and an extension nothing recognises is
+//! `application/octet-stream`. [`Attachment::from_file`] makes the same
+//! guess and records it on the attachment. Set it by hand when the name
+//! does not say what the bytes are.
 
 use std::path::PathBuf;
 
@@ -127,6 +128,11 @@ impl Attachment {
     /// Access content ID if present.
     pub fn content_id(&self) -> Option<&str> {
         self.content_id.as_deref()
+    }
+
+    /// The bytes, which a transport writing its own MIME needs.
+    pub fn content_ref(&self) -> &[u8] {
+        &self.content
     }
 
     /// Check whether attachment is inline.

@@ -2,14 +2,14 @@
 //!
 //! [`Transport`] is what [`Mailer`](crate::Mailer) is generic over, so a
 //! transport of your own, an API-based provider, a file drop, or a test
-//! double, works as well as [`SmtpTransport`]. It is not re-exported at
-//! the crate root: `use toxi_mail::transport::Transport`.
+//! double, works as well as [`SmtpTransport`]. It is re-exported at the
+//! crate root: `use toxi_mail::Transport`.
 //!
 //! [`SmtpTransport`] is also where a [`Message`] is validated and
 //! assembled into MIME, which [`SmtpTransport::try_build`] exposes
 //! without sending anything.
 
-use crate::{Message, Result, MailError};
+use crate::{Attachment, Message, Result, MailError};
 use async_trait::async_trait;
 use lettre::{
     AsyncSmtpTransport, AsyncTransport, Tokio1Executor,
@@ -17,15 +17,35 @@ use lettre::{
 };
 use lettre::transport::smtp::authentication::Credentials;
 
+/// The type one attachment's part goes out as.
+///
+/// A `content_type` that was set wins. Otherwise the filename decides, and
+/// an extension nothing recognises is `application/octet-stream`, which a
+/// mail client treats as a file to save rather than as text to show.
+fn attachment_content_type(attachment: &Attachment) -> Result<ContentType> {
+    if let Some(declared) = attachment.content_type_ref() {
+        return ContentType::parse(declared)
+            .map_err(|_| MailError::Attachment(format!("Invalid content type: {declared}")));
+    }
+
+    let guessed = mime_guess::from_path(attachment.filename())
+        .first_or_octet_stream()
+        .to_string();
+
+    ContentType::parse(&guessed).map_err(|_| {
+        MailError::Attachment(format!("Invalid content type: {guessed}"))
+    })
+}
+
 /// How a [`Mailer`](crate::Mailer) actually delivers.
 ///
 /// # Writing your own
 ///
-/// One thing to work around first: [`Message`]'s fields are crate-private
-/// and it has no accessors, so a transport cannot read the recipient or
-/// the body off the message it is handed. What it can do is render it
-/// with [`SmtpTransport::try_build`], which validates and assembles and
-/// reaches no network. A throwaway `SmtpTransport` built against
+/// [`Message`] has a reader per field, so a transport can take the
+/// recipients, the subject and the bodies off the message it is handed
+/// and post them wherever it likes. If what you want instead is the
+/// assembled MIME, [`SmtpTransport::try_build`] validates and assembles
+/// and reaches no network: a throwaway `SmtpTransport` built against
 /// `localhost` is a perfectly good renderer and never connects.
 ///
 /// A capturing transport, which is the one most projects want first:
@@ -33,8 +53,7 @@ use lettre::transport::smtp::authentication::Credentials;
 /// ```rust
 /// use async_trait::async_trait;
 /// use std::sync::{Arc, Mutex};
-/// use toxi_mail::transport::Transport;
-/// use toxi_mail::{Mailer, Message, Result, SmtpTransport};
+/// use toxi_mail::{Mailer, Message, Result, SmtpTransport, Transport};
 ///
 /// pub struct CapturingTransport {
 ///     /// Only ever used to turn a Message into bytes. It never connects.
@@ -274,12 +293,7 @@ impl SmtpTransport {
             let mut multipart = MultiPart::mixed().multipart(body);
 
             for attachment in &message.attachments {
-                let content_type = if let Some(ct) = &attachment.content_type {
-                    ContentType::parse(ct)
-                        .map_err(|_| MailError::Attachment(format!("Invalid content type: {ct}")))?
-                } else {
-                    ContentType::TEXT_PLAIN
-                };
+                let content_type = attachment_content_type(attachment)?;
 
                 let part = if attachment.inline {
                     if let Some(cid) = &attachment.content_id {

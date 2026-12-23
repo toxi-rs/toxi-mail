@@ -5,7 +5,7 @@
 //! will tell you whether one is well formed without sending it.
 
 use crate::{Attachment, Result, MailError};
-use lettre::Address;
+use lettre::message::Mailbox;
 
 /// One email, built up a field at a time.
 ///
@@ -36,8 +36,12 @@ use lettre::Address;
 /// least one of `text` or `html`. Anything missing is
 /// [`MailError::MissingField`] naming it.
 ///
-/// **Addresses must be a bare `user@host`.** A display name is refused on
-/// every field, with [`MailError::InvalidAddress`] saying which.
+/// **An address is `user@host` or `Name <user@host>`.** Anything else is
+/// [`MailError::InvalidAddress`] naming the field it was on.
+///
+/// Every field has a reader, suffixed `_ref` where the builder already
+/// owns the plain name, so a [`Transport`](crate::Transport) of your own
+/// can see what it is being asked to send.
 ///
 /// `Clone`, which matters because [`Mailer::send`](crate::Mailer::send)
 /// takes the message by value and does not hand it back on an error.
@@ -136,6 +140,51 @@ impl Message {
         self
     }
 
+    /// The sender.
+    pub fn from_ref(&self) -> Option<&str> {
+        self.from.as_deref()
+    }
+
+    /// Every recipient, in the order they were added.
+    pub fn to_ref(&self) -> &[String] {
+        &self.to
+    }
+
+    /// Every CC recipient.
+    pub fn cc_ref(&self) -> &[String] {
+        &self.cc
+    }
+
+    /// Every BCC recipient.
+    pub fn bcc_ref(&self) -> &[String] {
+        &self.bcc
+    }
+
+    /// The reply-to address.
+    pub fn reply_to_ref(&self) -> Option<&str> {
+        self.reply_to.as_deref()
+    }
+
+    /// The subject.
+    pub fn subject_ref(&self) -> Option<&str> {
+        self.subject.as_deref()
+    }
+
+    /// The plain text body.
+    pub fn text_ref(&self) -> Option<&str> {
+        self.text.as_deref()
+    }
+
+    /// The HTML body.
+    pub fn html_ref(&self) -> Option<&str> {
+        self.html.as_deref()
+    }
+
+    /// Every attachment, in the order they were added.
+    pub fn attachments(&self) -> &[Attachment] {
+        &self.attachments
+    }
+
     /// Validate message
     pub(crate) fn validate(&self) -> Result<()> {
         if self.from.is_none() {
@@ -151,27 +200,20 @@ impl Message {
             return Err(MailError::MissingField("text or html".to_string()));
         }
 
-        // Validate address formats early for clearer diagnostics.
-        if let Some(from) = &self.from {
-            from.parse::<Address>()
-                .map_err(|_| MailError::InvalidAddress(format!("from: {from}")))?;
-        }
-        for to in &self.to {
-            to.parse::<Address>()
-                .map_err(|_| MailError::InvalidAddress(format!("to: {to}")))?;
-        }
-        for cc in &self.cc {
-            cc.parse::<Address>()
-                .map_err(|_| MailError::InvalidAddress(format!("cc: {cc}")))?;
-        }
-        for bcc in &self.bcc {
-            bcc.parse::<Address>()
-                .map_err(|_| MailError::InvalidAddress(format!("bcc: {bcc}")))?;
-        }
-        if let Some(reply_to) = &self.reply_to {
-            reply_to
-                .parse::<Address>()
-                .map_err(|_| MailError::InvalidAddress(format!("reply_to: {reply_to}")))?;
+        // As a mailbox, so this accepts exactly what build_email accepts.
+        let addresses = self
+            .from
+            .iter()
+            .map(|address| ("from", address))
+            .chain(self.to.iter().map(|address| ("to", address)))
+            .chain(self.cc.iter().map(|address| ("cc", address)))
+            .chain(self.bcc.iter().map(|address| ("bcc", address)))
+            .chain(self.reply_to.iter().map(|address| ("reply_to", address)));
+
+        for (field, address) in addresses {
+            address
+                .parse::<Mailbox>()
+                .map_err(|_| MailError::InvalidAddress(format!("{field}: {address}")))?;
         }
 
         Ok(())

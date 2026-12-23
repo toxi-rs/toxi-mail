@@ -109,8 +109,30 @@ assert!(transport.try_build(message).is_ok());
 # }
 ```
 
-**Every address must be a bare `user@host`.** A display name is not
-accepted anywhere, on any field:
+**An address is either `user@host` or `Name <user@host>`**, on every
+field, and the display name reaches the headers:
+
+```rust
+use toxi_mail::{Message, SmtpTransport};
+
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+let transport = SmtpTransport::new("localhost", 1025)?;
+
+let named = Message::new()
+    .from("Alice <alice@example.com>")
+    .to("Bob <bob@example.com>")
+    .subject("Hello")
+    .text("body");
+
+let built = transport.try_build(named)?;
+let raw = String::from_utf8_lossy(&built.formatted()).into_owned();
+assert!(raw.contains("From: Alice <alice@example.com>"));
+assert!(raw.contains("To: Bob <bob@example.com>"));
+# Ok(())
+# }
+```
+
+Anything that is neither is `MailError::InvalidAddress`:
 
 ```rust
 use toxi_mail::{MailError, Message, SmtpTransport};
@@ -118,13 +140,13 @@ use toxi_mail::{MailError, Message, SmtpTransport};
 # fn main() -> Result<(), Box<dyn std::error::Error>> {
 let transport = SmtpTransport::new("localhost", 1025)?;
 
-let named = Message::new()
-    .from("Alice <alice@example.com>")
+let bad = Message::new()
+    .from("not an address")
     .to("bob@example.com")
     .subject("Hello")
     .text("body");
 
-let err = transport.try_build(named).unwrap_err();
+let err = transport.try_build(bad).unwrap_err();
 assert!(matches!(err, MailError::InvalidAddress(_)));
 # Ok(())
 # }
@@ -132,9 +154,7 @@ assert!(matches!(err, MailError::InvalidAddress(_)));
 
 Every address on the message is parsed before anything is assembled, and
 the error names the field and the value it choked on, so
-`from: Alice <alice@example.com>` tells you which of five fields to look
-at. If you want a display name on the envelope, you will need to reach for
-`lettre::message::Mailbox` and build the message yourself.
+`from: not an address` tells you which of five fields to look at.
 
 ## Bodies: text, HTML, or both
 
@@ -213,9 +233,31 @@ the `multipart/alternative` text and HTML as the first part.
 HTML body. `inline()` without a cid uses the filename as the content id.
 Anything else is a plain attachment.
 
-**Set `content_type` on every attachment you build by hand.** When it is
-not set the part goes out as `text/plain; charset=utf-8`, whatever the
-bytes actually are, so a PDF attached without one arrives as a text file.
+**An attachment with no `content_type` is typed from its filename**, the
+same guess `Attachment::from_file` makes, and an extension nothing
+recognises is `application/octet-stream`. Set it yourself when the name
+does not say what the bytes are, or when you know better than the
+extension does:
+
+```rust
+use toxi_mail::{Attachment, Message, SmtpTransport};
+
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+let transport = SmtpTransport::new("localhost", 1025)?;
+let message = Message::new()
+    .from("a@example.com")
+    .to("b@example.com")
+    .subject("Your invoice")
+    .text("Attached.")
+    .attach(Attachment::new("invoice.pdf").content(b"%PDF-1.4 ...".to_vec()));
+
+let built = transport.try_build(message)?;
+let raw = String::from_utf8_lossy(&built.formatted()).into_owned();
+assert!(raw.contains("application/pdf"));
+# Ok(())
+# }
+```
+
 A string that is not a valid MIME type is `MailError::Attachment` rather
 than being silently dropped:
 
@@ -236,8 +278,8 @@ assert!(matches!(transport.try_build(message), Err(MailError::Attachment(_))));
 # }
 ```
 
-`Attachment::from_file` reads the file and guesses the content type from
-its extension, so it does not have that problem:
+`Attachment::from_file` reads the file and records the guess on the
+attachment, where you can read it back:
 
 ```rust,no_run
 use toxi_mail::Attachment;
@@ -381,28 +423,49 @@ bounce handling, no IMAP and no POP.
 own works as well as `SmtpTransport`: an API-based provider, a file drop,
 or a test double that asserts on what was sent.
 
-It is not re-exported at the crate root. Import it from its module:
-
 ```rust
-use toxi_mail::transport::Transport;
+use toxi_mail::Transport;
 # fn main() {}
 ```
 
-Two methods, `send` and `verify`, and one thing to work around:
-**`Message`'s fields are crate-private and it has no accessors**, so a
-transport cannot read the recipient or the body off the `Message` it is
-handed. What it can do is render it, with `SmtpTransport::try_build`,
-which runs validation and MIME assembly and reaches no network. A
-throwaway `SmtpTransport` built against `localhost` is a perfectly good
-renderer, and never connects.
+Two methods, `send` and `verify`. **`Message` has a reader per field**,
+suffixed `_ref` where the builder already owns the plain name, so a
+transport can take what it needs off the message and post it wherever it
+likes:
+
+```rust
+use toxi_mail::{Attachment, Message};
+
+# fn main() {
+let message = Message::new()
+    .from("noreply@example.com")
+    .to("alice@example.com")
+    .subject("Welcome")
+    .text("Hello, Alice.")
+    .attach(Attachment::new("invoice.pdf").content(b"%PDF".to_vec()));
+
+assert_eq!(message.from_ref(), Some("noreply@example.com"));
+assert_eq!(message.to_ref(), ["alice@example.com"]);
+assert_eq!(message.subject_ref(), Some("Welcome"));
+assert_eq!(message.text_ref(), Some("Hello, Alice."));
+assert_eq!(message.html_ref(), None);
+assert_eq!(message.attachments()[0].content_ref(), b"%PDF");
+# }
+```
+
+`cc_ref`, `bcc_ref` and `reply_to_ref` are the rest of them.
+
+If what you want is the assembled MIME rather than the fields,
+`SmtpTransport::try_build` runs validation and MIME assembly and reaches
+no network. A throwaway `SmtpTransport` built against `localhost` is a
+perfectly good renderer, and never connects.
 
 A capturing transport, which is the one most projects want first:
 
 ```rust
 use async_trait::async_trait;
 use std::sync::{Arc, Mutex};
-use toxi_mail::transport::Transport;
-use toxi_mail::{Mailer, Message, Result, SmtpTransport};
+use toxi_mail::{Mailer, Message, Result, SmtpTransport, Transport};
 
 /// Renders every message and keeps it instead of sending it.
 pub struct CapturingTransport {

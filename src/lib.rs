@@ -37,16 +37,16 @@
 //! | [`Attachment`] | One attached or inline part. |
 //! | [`SmtpConfig`] | Host, port, credentials, whether to use TLS. |
 //! | [`SmtpTransport`] | The SMTP connection, and the MIME assembly. |
-//! | [`transport::Transport`] | The trait [`Mailer`] is generic over. |
+//! | [`Transport`] | The trait [`Mailer`] is generic over. |
 //! | [`Mailer`] | `send` and `verify` over any transport. |
 //!
 //! ## Things that are easy to miss
 //!
-//! - **Addresses must be a bare `user@host`.** `Alice <a@b.c>` is
-//!   [`MailError::InvalidAddress`], on every field.
-//! - **An attachment with no `content_type` goes out as
-//!   `text/plain`**, whatever the bytes are. Set it, or use
-//!   [`Attachment::from_file`], which guesses from the extension.
+//! - **An address is `user@host` or `Name <a@b.c>`**, on every field.
+//!   Anything else is [`MailError::InvalidAddress`] naming the field.
+//! - **An attachment with no `content_type` is typed from its
+//!   filename**, and an extension nothing recognises is
+//!   `application/octet-stream`.
 //! - **Setting only `text` or only `html` still produces a
 //!   `multipart/alternative`** wrapping one part.
 //! - **[`SmtpConfig::use_tls`] is `true` by default**, meaning STARTTLS.
@@ -89,8 +89,8 @@ pub mod attachment;
 pub use mailer::Mailer;
 /// Re-export of [`Message`]
 pub use message::Message;
-/// Re-export of [`SmtpTransport`] and [`SmtpConfig`]
-pub use transport::{SmtpTransport, SmtpConfig};
+/// Re-export of [`SmtpTransport`], [`SmtpConfig`] and [`Transport`]
+pub use transport::{SmtpTransport, SmtpConfig, Transport};
 /// Re-export of [`Attachment`]
 pub use attachment::Attachment;
 
@@ -122,9 +122,8 @@ pub enum MailError {
     #[error("SMTP error: {0}")]
     Smtp(String),
 
-    /// An address that is not a bare `user@host`, naming the field.
-    ///
-    /// A display name is not accepted: `Alice <a@b.c>` lands here.
+    /// An address that is neither `user@host` nor `Name <user@host>`,
+    /// naming the field it was on.
     #[error("Invalid email address: {0}")]
     InvalidAddress(String),
 
