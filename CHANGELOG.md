@@ -19,6 +19,7 @@ which remains the full documentation hub.
 ### Changed
 
 - **Breaking:** moved to the 4 series with the rest of the framework. No API change in this crate.
+- The minimum supported Rust version is now 1.89.
 
 ## 3.2.0 - 2026-12-18
 
