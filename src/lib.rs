@@ -1,11 +1,10 @@
 //! # Toxi Mail
 //!
-//! An SMTP client. Build a [`Message`], hand it to a [`Mailer`] over an
-//! [`SmtpTransport`]. Text, HTML and attachments.
+//! Send email over SMTP from a Toxi app. Build a [`Message`] with text,
+//! HTML and attachments, then send it with a [`Mailer`].
 //!
-//! The [README] is the tutorial. This page is the map.
-//!
-//! [README]: https://github.com/toxi-rs/toxi-mail/blob/main/README.md
+//! See the [README](https://github.com/toxi-rs/toxi-mail/blob/main/README.md)
+//! for more examples.
 //!
 //! ```rust,no_run
 //! use toxi_mail::{Mailer, Message, SmtpConfig, SmtpTransport};
@@ -29,39 +28,32 @@
 //! # }
 //! ```
 //!
-//! ## The pieces
+//! ## The types
 //!
 //! | Type | What it is |
 //! |------|------------|
-//! | [`Message`] | The builder: addresses, subject, bodies, attachments. |
-//! | [`Attachment`] | One attached or inline part. |
-//! | [`SmtpConfig`] | Host, port, credentials, whether to use TLS. |
-//! | [`SmtpTransport`] | The SMTP connection, and the MIME assembly. |
-//! | [`Transport`] | The trait [`Mailer`] is generic over. |
+//! | [`Message`] | Builder for addresses, subject, bodies and attachments. |
+//! | [`Attachment`] | A file attached to a message, or shown inline. |
+//! | [`SmtpConfig`] | Host, port, login and TLS setting. |
+//! | [`SmtpTransport`] | Sends over SMTP. |
+//! | [`Transport`] | Trait for your own transport. |
 //! | [`Mailer`] | `send` and `verify` over any transport. |
 //!
-//! ## Things that are easy to miss
+//! ## Good to know
 //!
-//! - **An address is `user@host` or `Name <a@b.c>`**, on every field.
-//!   Anything else is [`MailError::InvalidAddress`] naming the field.
-//! - **An attachment with no `content_type` is typed from its
-//!   filename**, and an extension nothing recognises is
-//!   `application/octet-stream`.
-//! - **Setting only `text` or only `html` still produces a
-//!   `multipart/alternative`** wrapping one part.
-//! - **[`SmtpConfig::use_tls`] is `true` by default**, meaning STARTTLS.
-//!   `false` is plaintext with no certificate check, for a local
-//!   development relay only.
-//! - **Nothing is retried or queued**, and [`Mailer::send`] takes the
-//!   message by value, so clone it first if you mean to try again.
-//! - **There are no templates here.** Render with `toxi-template` and
-//!   pass the strings in.
+//! - Addresses are `user@host` or `Name <user@host>`.
+//! - An attachment with no `content_type` gets one from its filename.
+//! - [`SmtpConfig::use_tls`] defaults to `true` (STARTTLS). `false` is
+//!   plain text, for a local development server only.
+//! - Nothing is retried or queued. [`Mailer::send`] takes the message by
+//!   value, so clone it first if you may retry.
+//! - No templates here. Render HTML with `toxi-template` and pass the
+//!   string in.
 //!
 //! ## Checking a message without an SMTP server
 //!
-//! [`SmtpTransport::try_build`] runs validation and MIME assembly and
-//! reaches no network, and neither constructor connects, so a throwaway
-//! transport is all a test needs:
+//! [`SmtpTransport::try_build`] checks and assembles a message without
+//! connecting, so tests need no server:
 //!
 //! ```rust
 //! use toxi_mail::{MailError, Message, SmtpTransport};
@@ -154,8 +146,7 @@ pub enum MailError {
 /// Mail result type alias
 pub type Result<T> = std::result::Result<T, MailError>;
 
-/// The README is compiled by `cargo test --doc`, so an example that stops
-/// compiling fails the build rather than the reader.
+/// The README is compiled as a doctest.
 #[cfg(doctest)]
 mod prose {
     #[doc = include_str!("../README.md")]
