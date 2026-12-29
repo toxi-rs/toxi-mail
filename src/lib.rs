@@ -72,7 +72,6 @@
 pub mod mailer;
 /// Email message builder module
 pub mod message;
-/// SMTP transport module
 pub mod transport;
 /// Email attachment module
 pub mod attachment;
