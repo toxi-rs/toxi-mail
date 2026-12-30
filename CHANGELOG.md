@@ -16,6 +16,8 @@ which remains the full documentation hub.
 
 ## 4.0.0 - 2026-12-20
 
+Your own `Transport` can read every message field, and the crate moves to the 4 series with the rest of Toxi.
+
 ### Added
 
 - A reader per `Message` field: `from_ref`, `to_ref`, `cc_ref`, `bcc_ref`, `reply_to_ref`, `subject_ref`, `text_ref`, `html_ref` and `attachments`, plus `Attachment::content_ref`, so your own `Transport` can read a message.
