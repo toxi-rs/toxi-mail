@@ -829,7 +829,6 @@ name = "toxi-mail"
 version = "4.0.0"
 dependencies = [
  "async-trait",
- "base64",
  "lettre",
  "mime",
  "mime_guess",
