@@ -43,7 +43,8 @@
 //!
 //! - Addresses are `user@host` or `Name <user@host>`.
 //! - An attachment with no `content_type` gets one from its filename.
-//! - [`SmtpConfig::use_tls`] defaults to `true` (STARTTLS). `false` is
+//! - [`SmtpConfig::use_tls`] defaults to `true`: STARTTLS, or implicit
+//!   TLS on port 465. `false` is
 //!   plain text, for a local development server only.
 //! - Nothing is retried or queued. [`Mailer::send`] takes the message by
 //!   value, so clone it first if you may retry.

@@ -4,6 +4,16 @@ Per-crate history extracted from the monolith changelog
 ([toxi-rs/toxi-mail](https://github.com/toxi-rs/toxi-mail/blob/main/CHANGELOG.md)),
 which remains the full documentation hub.
 
+## Unreleased
+
+### Added
+
+- Implicit TLS: with TLS on, port 465 connects with TLS from the first byte. Other ports keep using STARTTLS.
+
+### Fixed
+
+- `{:?}` on `SmtpConfig` shows the password as `<redacted>`.
+
 ## 4.0.0 - 2026-12-20
 
 ### Added

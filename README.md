@@ -273,9 +273,11 @@ assert!(!dev.config().use_tls);
 # }
 ```
 
-- `use_tls(true)` (default) connects on your port and upgrades with
-  STARTTLS before logging in. Use port 587. Implicit TLS on port 465 is
-  not supported.
+- `use_tls(true)` (default) on port 587 connects and upgrades with
+  STARTTLS before logging in. On port 465 it uses TLS from the first
+  byte (implicit TLS).
+- `{:?}` on a config shows the password as `<redacted>`, so logging it
+  is safe.
 - `use_tls(false)` sends everything, including the password, in plain
   text. Use it only for a local development server.
 

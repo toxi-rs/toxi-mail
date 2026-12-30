@@ -123,6 +123,9 @@ pub trait Transport: Send + Sync {
     async fn verify(&self) -> Result<()>;
 }
 
+/// The SMTPS port. With TLS on, this port gets implicit TLS.
+const IMPLICIT_TLS_PORT: u16 = 465;
+
 /// Host, port, credentials and whether to use TLS.
 ///
 /// ```rust
@@ -132,9 +135,16 @@ pub trait Transport: Send + Sync {
 /// // TLS is on unless you turn it off.
 /// let config = SmtpConfig::new("smtp.example.com", 587).credentials("user", "pass");
 /// assert!(config.use_tls);
+///
+/// // `{:?}` never prints the password.
+/// assert!(!format!("{config:?}").contains("pass\""));
 /// # }
 /// ```
-#[derive(Debug, Clone)]
+///
+/// With TLS on, port 465 connects with TLS from the first byte (implicit
+/// TLS, sometimes called SMTPS). Any other port connects in the clear and
+/// upgrades with `STARTTLS`.
+#[derive(Clone)]
 pub struct SmtpConfig {
     /// SMTP server hostname
     pub host: String,
@@ -148,7 +158,24 @@ pub struct SmtpConfig {
     pub use_tls: bool,
 }
 
-impl SmtpConfig  {
+impl std::fmt::Debug for SmtpConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SmtpConfig")
+            .field("host", &self.host)
+            .field("port", &self.port)
+            .field("username", &self.username)
+            .field("password", &self.password.as_ref().map(|_| "<redacted>"))
+            .field("use_tls", &self.use_tls)
+            .finish()
+    }
+}
+
+impl SmtpConfig {
+    /// Whether this config connects with implicit TLS: TLS on and port 465.
+    pub fn implicit_tls(&self) -> bool {
+        self.use_tls && self.port == IMPLICIT_TLS_PORT
+    }
+
     /// Create a new SMTP configuration
     pub fn new(host: impl Into<String>, port: u16) -> Self {
         Self {
@@ -167,10 +194,11 @@ impl SmtpConfig  {
         self
     }
 
-    /// Whether to issue `STARTTLS`. On by default.
+    /// Whether to use TLS. On by default.
     ///
-    /// `true` connects in the clear on the port given and upgrades before
-    /// authenticating.
+    /// `true` on port 465 opens the connection with TLS straight away.
+    /// On any other port it connects in the clear and upgrades with
+    /// `STARTTLS` before authenticating.
     ///
     /// **`false` is plaintext, with no upgrade and no certificate
     /// check**, so credentials cross the wire as they are. It is for a
@@ -231,7 +259,10 @@ impl SmtpTransport {
     }
 
     fn build_transport(config: &SmtpConfig) -> Result<AsyncSmtpTransport<Tokio1Executor>> {
-        let mut builder = if config.use_tls {
+        let mut builder = if config.implicit_tls() {
+            AsyncSmtpTransport::<Tokio1Executor>::relay(&config.host)
+                .map_err(|e| MailError::Smtp(e.to_string()))?
+        } else if config.use_tls {
             AsyncSmtpTransport::<Tokio1Executor>::starttls_relay(&config.host)
                 .map_err(|e| MailError::Smtp(e.to_string()))?
         } else {
